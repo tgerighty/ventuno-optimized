@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+{
+  printf 'uname'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+case "${1:-}" in
+  -m) printf 'aarch64\n' ;;
+  -r) printf '6.8.0-100-generic\n' ;;
+  -s) printf 'Linux\n' ;;
+  *) printf 'Linux 6.8.0-100-generic aarch64\n' ;;
+esac

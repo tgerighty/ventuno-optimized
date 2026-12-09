@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+{
+  printf 'mkswap'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+path=${1:-}
+if [[ -n "${VENTUNO_ROOT:-}" && "$path" == "${VENTUNO_ROOT}"/* ]]; then
+  exit 0
+fi
+printf 'mkswap mock: refusing %s\n' "$path" >&2
+exit 1

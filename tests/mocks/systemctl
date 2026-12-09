@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# Test double. Never calls the host systemctl.
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+state=${VENTUNO_MOCK_STATE:?}
+{
+  printf 'systemctl'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+
+cmd=""
+prop=""
+now=0
+units=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --now) now=1; shift ;;
+    --no-legend|--plain|--all|--quiet|--fail|--no-pager|--reverse|--value) shift ;;
+    --type=*|--state=*|--property=*|--subsystem-match=*) shift ;;
+    -p|--property)
+      prop=${2:-}
+      shift 2
+      ;;
+    *)
+      if [[ -z "$cmd" ]]; then
+        cmd=$1
+      else
+        units+=("$1")
+      fi
+      shift
+      ;;
+  esac
+done
+
+unit=""
+if [[ ${#units[@]} -gt 0 ]]; then
+  unit=${units[0]}
+fi
+
+unit_path() {
+  printf '%s/units/%s' "$state" "$1"
+}
+
+write_unit() {
+  mkdir -p "$state/units"
+  printf '%s\n%s\n' "$2" "$3" > "$(unit_path "$1")"
+}
+
+mark_zram() {
+  local u=$1 ac=$2
+  if [[ "$u" == "systemd-zram-setup@zram0.service" ]]; then
+    if [[ "$ac" == "active" ]]; then
+      : > "$state/zram-on"
+    else
+      rm -f -- "$state/zram-on"
+    fi
+  fi
+}
+
+case "$cmd" in
+  is-enabled)
+    if [[ ! -f "$(unit_path "$unit")" ]]; then
+      printf 'not-found\n'
+      exit 1
+    fi
+    awk 'NR==1 { print; exit }' "$(unit_path "$unit")"
+    en=$(awk 'NR==1 { print; exit }' "$(unit_path "$unit")")
+    case "$en" in
+      enabled|static|indirect|alias) exit 0 ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  is-active)
+    if [[ ! -f "$(unit_path "$unit")" ]]; then
+      printf 'not-found\n'
+      exit 3
+    fi
+    awk 'NR==2 { print; exit }' "$(unit_path "$unit")"
+    ac=$(awk 'NR==2 { print; exit }' "$(unit_path "$unit")")
+    [[ "$ac" == "active" ]]
+    ;;
+  cat)
+    if [[ -f "$(unit_path "$unit")" ]]; then
+      printf '# %s\n' "$unit"
+      exit 0
+    fi
+    printf 'No files for %s\n' "$unit" >&2
+    exit 1
+    ;;
+  show)
+    val="[not set]"
+    if [[ -n "$prop" && -f "$state/props/$unit/$prop" ]]; then
+      val=$(cat "$state/props/$unit/$prop")
+    fi
+    if [[ -n "$prop" ]]; then
+      printf '%s=%s\n' "$prop" "$val"
+    fi
+    ;;
+  disable)
+    ac="inactive"
+    if [[ "$now" -eq 0 && -f "$(unit_path "$unit")" ]]; then
+      ac=$(awk 'NR==2 { print; exit }' "$(unit_path "$unit")")
+    fi
+    write_unit "$unit" disabled "$ac"
+    mark_zram "$unit" "$ac"
+    ;;
+  enable)
+    ac="inactive"
+    if [[ "$now" -eq 1 ]]; then
+      ac="active"
+    elif [[ -f "$(unit_path "$unit")" ]]; then
+      ac=$(awk 'NR==2 { print; exit }' "$(unit_path "$unit")")
+    fi
+    write_unit "$unit" enabled "$ac"
+    mark_zram "$unit" "$ac"
+    ;;
+  start)
+    en="enabled"
+    if [[ -f "$(unit_path "$unit")" ]]; then
+      en=$(awk 'NR==1 { print; exit }' "$(unit_path "$unit")")
+    fi
+    write_unit "$unit" "$en" active
+    mark_zram "$unit" active
+    ;;
+  stop)
+    en="disabled"
+    if [[ -f "$(unit_path "$unit")" ]]; then
+      en=$(awk 'NR==1 { print; exit }' "$(unit_path "$unit")")
+    fi
+    write_unit "$unit" "$en" inactive
+    mark_zram "$unit" inactive
+    ;;
+  mask)
+    write_unit "$unit" masked inactive
+    mark_zram "$unit" inactive
+    ;;
+  unmask)
+    if [[ -f "$(unit_path "$unit")" ]]; then
+      en=$(awk 'NR==1 { print; exit }' "$(unit_path "$unit")")
+      ac=$(awk 'NR==2 { print; exit }' "$(unit_path "$unit")")
+      if [[ "$en" == "masked" ]]; then
+        en="disabled"
+      fi
+      write_unit "$unit" "$en" "$ac"
+    fi
+    ;;
+  restart|try-restart|reload|daemon-reload)
+    exit 0
+    ;;
+  list-units)
+    shopt -s nullglob
+    for f in "$state/units"/*; do
+      ac=$(awk 'NR==2 { print; exit }' "$f")
+      [[ "$ac" == "active" ]] || continue
+      printf '%s loaded active running\n' "$(basename -- "$f")"
+    done
+    ;;
+  list-unit-files)
+    shopt -s nullglob
+    for f in "$state/units"/*; do
+      en=$(awk 'NR==1 { print; exit }' "$f")
+      printf '%s %s\n' "$(basename -- "$f")" "$en"
+    done
+    ;;
+  list-timers)
+    if [[ -f "$state/timers.out" ]]; then
+      cat "$state/timers.out"
+    else
+      printf 'n/a n/a fwupd-refresh.timer fwupd-refresh.service\n'
+    fi
+    ;;
+  list-dependencies)
+    printf '%s\n' "$unit"
+    if [[ -n "$unit" && -f "$state/revdeps/$unit" ]]; then
+      cat "$state/revdeps/$unit"
+    fi
+    ;;
+  *)
+    printf 'systemctl mock: unknown command %s\n' "$cmd" >&2
+    exit 1
+    ;;
+esac

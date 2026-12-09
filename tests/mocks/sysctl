@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+state=${VENTUNO_MOCK_STATE:?}
+{
+  printf 'sysctl'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+
+default_value() {
+  case "$1" in
+    vm.swappiness) printf '60' ;;
+    vm.page-cluster) printf '3' ;;
+    vm.watermark_boost_factor) printf '15000' ;;
+    vm.compaction_proactiveness) printf '0' ;;
+    *) printf '0' ;;
+  esac
+}
+
+read_key() {
+  local key=$1
+  if [[ -f "$state/sysctl/$key" ]]; then
+    cat "$state/sysctl/$key"
+  else
+    default_value "$key"
+  fi
+}
+
+if [[ "${1:-}" == "-w" ]]; then
+  kv=${2:-}
+  key=${kv%%=*}
+  val=${kv#*=}
+  mkdir -p "$state/sysctl"
+  printf '%s\n' "$val" > "$state/sysctl/$key"
+  printf '%s\n' "$kv"
+  exit 0
+fi
+
+key=${1:-}
+if [[ "$key" == "-n" ]]; then
+  key=${2:-}
+  read_key "$key"
+  exit 0
+fi
+if [[ -n "$key" ]]; then
+  printf '%s = %s\n' "$key" "$(read_key "$key")"
+fi

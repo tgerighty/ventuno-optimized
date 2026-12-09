@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+state=${VENTUNO_MOCK_STATE:?}
+{
+  printf 'journalctl'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+
+joined="$*"
+if [[ "$joined" == *--vacuum-size* ]]; then
+  printf '200M\n' > "$state/journal-size"
+  printf 'Vacuuming done, freed 3.8G of archived journals.\n'
+  exit 0
+fi
+if [[ "$joined" == *--disk-usage* ]]; then
+  if [[ -f "$state/journal-size" ]]; then
+    printf 'Archived and active journals take up %s in the file system.\n' "$(cat "$state/journal-size")"
+  else
+    printf 'Archived and active journals take up 4.0G in the file system.\n'
+  fi
+  exit 0
+fi
+exit 0

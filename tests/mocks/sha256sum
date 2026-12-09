@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+{
+  printf 'sha256sum'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+exec /usr/bin/sha256sum "$@"

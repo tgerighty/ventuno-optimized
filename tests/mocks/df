@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+{
+  printf 'df'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+
+mode=human
+target=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -B1) mode=bytes; shift ;;
+    -h) mode=human; shift ;;
+    -P|--) shift ;;
+    -*) shift ;;
+    *) target=$1; shift ;;
+  esac
+done
+avail=${VENTUNO_MOCK_DF_AVAIL:-42949672960}
+if [[ "$mode" == "bytes" ]]; then
+  printf 'Filesystem 1B-blocks Used Available Use%% Mounted on\n'
+  printf 'dev %s %s %s 50%% %s\n' $((avail * 2)) "$avail" "$avail" "${target:-/}"
+else
+  printf 'Filesystem Size Used Avail Use%% Mounted on\n'
+  printf 'dev 469G 100G 40G 25%% %s\n' "${target:-/}"
+fi
