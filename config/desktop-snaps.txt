@@ -1,0 +1,7 @@
+firefox
+snap-store
+gnome-46-2404
+gnome-core26
+mesa-2404
+mesa-2604
+snapd-desktop-integration
