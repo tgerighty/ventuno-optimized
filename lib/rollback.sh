@@ -63,6 +63,10 @@ rollback_one() {
       if [[ "$target" == /etc/systemd/journald.conf.d/90-ventuno-optimized.conf ]]; then
         systemctl restart systemd-journald </dev/null || note "could not restart systemd-journald"
       fi
+      if [[ "$target" == /etc/default/earlyoom ]]; then
+        # try-restart: do not start earlyoom if rollback already stopped it.
+        systemctl try-restart earlyoom.service </dev/null || note "could not restart earlyoom"
+      fi
       ;;
     sysctl_set)
       sysctl -w "${target}=${before}" >/dev/null || note "could not restore sysctl $target"

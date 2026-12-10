@@ -1,2 +1,3 @@
 # ventuno-optimized
-ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="nvme*", ATTR{queue/read_ahead_kb}="8192"
+# Whole NVMe disks only. Partitions such as nvme0n1p1 have no queue/read_ahead_kb.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="nvme*", ENV{DEVTYPE}=="disk", ATTR{queue/read_ahead_kb}="8192"

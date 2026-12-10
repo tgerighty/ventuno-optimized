@@ -471,3 +471,90 @@ proc_pid() {
     return 1
   fi
 }
+
+@test "24 earlyoom try-restart runs after the config write and on rollback" {
+  as_root
+  mkdir -p "$ROOT/etc/default"
+  printf '%s\n' 'EARLYOOM_ARGS="-r 3600"' > "$ROOT/etc/default/earlyoom"
+  run_vo --apply --yes --memory
+  [ "$status" -eq 0 ]
+  grep -F "systemctl try-restart earlyoom.service" "$MOCK_LOG"
+  if grep -E '(^| )restart earlyoom\.service$' "$MOCK_LOG"; then
+    printf 'used restart, which starts a stopped earlyoom\n' >&2
+    return 1
+  fi
+  # Recorded at the try-restart call. Old -r 3600 would mean the restart ran before the write.
+  grep -q -- '-m 5,2' "$MOCK_STATE/earlyoom-restart-1"
+  grep -q -- '-s 10,5' "$MOCK_STATE/earlyoom-restart-1"
+  grep -q -- '-r 300' "$MOCK_STATE/earlyoom-restart-1"
+  if grep -q -- '-r 3600' "$MOCK_STATE/earlyoom-restart-1"; then
+    printf 'try-restart saw the old earlyoom config\n' >&2
+    return 1
+  fi
+
+  : > "$MOCK_LOG"
+  run_vo --apply --yes --memory
+  [ "$status" -eq 0 ]
+  if grep -F "systemctl try-restart earlyoom.service" "$MOCK_LOG"; then
+    printf 'try-restart ran when the config was already written\n' >&2
+    return 1
+  fi
+  [ ! -e "$MOCK_STATE/earlyoom-restart-2" ]
+
+  run_vo --rollback
+  [ "$status" -eq 0 ]
+  grep -F "systemctl try-restart earlyoom.service" "$MOCK_LOG"
+  grep -q -- '-r 3600' "$MOCK_STATE/earlyoom-restart-2"
+  if grep -q -- '-r 300' "$MOCK_STATE/earlyoom-restart-2"; then
+    printf 'rollback try-restart ran before the old config was restored\n' >&2
+    return 1
+  fi
+  grep -q -- '-r 3600' "$ROOT/etc/default/earlyoom"
+}
+
+@test "25 reset-failed is logged only for units apply stopped" {
+  as_root
+  run_vo --apply --yes --services
+  [ "$status" -eq 0 ]
+  grep -F "systemctl reset-failed adbd.service" "$MOCK_LOG"
+  if grep -F "systemctl reset-failed ssh.service" "$MOCK_LOG"; then
+    printf 'reset-failed on a keep-list unit\n' >&2
+    return 1
+  fi
+  if grep -F "systemctl reset-failed docker.service" "$MOCK_LOG"; then
+    printf 'reset-failed on docker, which this apply did not stop\n' >&2
+    return 1
+  fi
+  if grep -F "systemctl reset-failed earlyoom.service" "$MOCK_LOG"; then
+    printf 'reset-failed on earlyoom, which this apply did not stop\n' >&2
+    return 1
+  fi
+  awk '
+    /systemctl (disable --now|mask --now) / { pending[$NF] = 1; next }
+    /systemctl reset-failed / {
+      if (!pending[$NF]) exit 1
+      delete pending[$NF]
+      seen++
+    }
+    END { exit !(seen > 0 && length(pending) == 0) }
+  ' "$MOCK_LOG"
+}
+
+@test "26 read-ahead udev rule matches whole nvme disks only" {
+  local rule="$REPO_ROOT/config/udev-99-nvme-read-ahead.rules"
+  grep -F 'ACTION=="add|change"' "$rule"
+  grep -F 'SUBSYSTEM=="block"' "$rule"
+  grep -F 'KERNEL=="nvme*"' "$rule"
+  grep -F 'ENV{DEVTYPE}=="disk"' "$rule"
+  grep -F 'ATTR{queue/read_ahead_kb}="8192"' "$rule"
+  if grep -F 'KERNEL=="nvme*", ATTR{queue/read_ahead_kb}="8192"' "$rule"; then
+    printf 'rule still matches every nvme name, including partitions\n' >&2
+    return 1
+  fi
+  as_root
+  run_vo --apply --yes --cpu
+  [ "$status" -eq 0 ]
+  grep -F 'ENV{DEVTYPE}=="disk"' "$ROOT/etc/udev/rules.d/99-nvme-read-ahead.rules"
+  [ "$(tr -d '[:space:]' < "$ROOT/sys/block/nvme0n1/queue/read_ahead_kb")" = "8192" ]
+  [ "$(tr -d '[:space:]' < "$ROOT/sys/block/mmcblk0/queue/read_ahead_kb")" = "128" ]
+}

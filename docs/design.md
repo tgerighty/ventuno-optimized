@@ -54,7 +54,7 @@ Duplicate model files on `/data`:
    - Do not run bulk I/O or model downloads while a model serves.
    - Use `MemAvailable` for memory checks.
 4. **`vm.watermark_boost_factor=0`.** A DGX Spark reference setup uses this value. No record gives the reason. Apply it only as a low-risk copy. Record it in the repo.
-5. **Read-ahead 8192** through a udev rule. The owner approved this for a DGX Spark reference setup on 9 Dec 2026. The Ventuno uses 128 now.
+5. **Read-ahead 8192** through a udev rule that matches whole NVMe disks only (`ENV{DEVTYPE}=="disk"`), not partitions. The owner approved this for a DGX Spark reference setup on 9 Dec 2026. The Ventuno uses 128 now.
 6. **A DGX Spark reference setup disabled these services:** nvsm*, gdm3 (masked); dgx-dashboard, dgx-oobe*, snapd (disabled); gnome-*, unattended-upgrades (purged).
    - On the Ventuno, keep unattended-upgrades. It is on the keep list.
 
@@ -111,7 +111,7 @@ Estimates are marked "est.". The `--check` mode measures the real values per boa
 | C1 | Check the governor. Keep `tf-cpu-governor-performance`. Report only if it is not `performance`. | Keeps full CPU speed for inference. | None | None | n/a |
 | C2 | Disable background timers: fwupd-refresh, man-db, motd-news, update-notifier-download, update-notifier-motd. Keep apt-daily and apt-daily-upgrade (unattended-upgrades is on the keep list). Report the snap refresh schedule. Do not hold it. | Removes background spikes. Measure with idle CPU in `--check`. | Nightly timers on one reference machine are disabled. | Those timers do not run. Manual update is needed. | Enable the timers again. |
 | C3 | Disable idle services from R3. | Small idle CPU. Measure. | Same as R3 | Same as R3 | Enable again. |
-| C4 | NVMe read-ahead 128 → 8192 with a udev rule. | Faster sequential model loads. It frees no CPU directly. | Same udev rule on a DGX Spark reference setup. | Larger read-ahead can fill the page cache faster. Page cache competes with model memory. Test load time and `MemAvailable`. | Remove the udev rule. |
+| C4 | NVMe read-ahead 128 → 8192 with a udev rule on whole NVMe disks, not partitions. | Faster sequential model loads. It frees no CPU directly. | Same read-ahead on a DGX Spark reference setup. | Larger read-ahead can fill the page cache faster. Page cache competes with model memory. Test load time and `MemAvailable`. | Remove the udev rule. |
 
 ## 6. Journald and logging
 
