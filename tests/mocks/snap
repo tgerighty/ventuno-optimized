@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+state=${VENTUNO_MOCK_STATE:?}
+{
+  printf 'snap'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+
+snaps=$state/snaps.txt
+touch "$snaps"
+cmd=${1:-}
+shift || true
+
+case "$cmd" in
+  list)
+    all=0
+    for a in "$@"; do
+      [[ "$a" == "--all" ]] && all=1
+    done
+    printf 'Name  Version  Rev  Tracking  Publisher  Notes\n'
+    if [[ "$all" -eq 1 ]]; then
+      cat "$snaps"
+    else
+      grep -v 'disabled' "$snaps" || true
+    fi
+    ;;
+  remove)
+    name=${1:-}
+    shift || true
+    rev=""
+    for a in "$@"; do
+      case "$a" in
+        --revision=*) rev=${a#--revision=} ;;
+      esac
+    done
+    tmp=$(mktemp)
+    if [[ -n "$rev" ]]; then
+      awk -v n="$name" -v r="$rev" '!($1 == n && $3 == r)' "$snaps" > "$tmp"
+    else
+      awk -v n="$name" '$1 != n' "$snaps" > "$tmp"
+    fi
+    mv -f -- "$tmp" "$snaps"
+    ;;
+  install)
+    name=${1:-snap}
+    printf '%s  restored  1  latest/stable  publisher  -\n' "$name" >> "$snaps"
+    ;;
+  refresh)
+    if [[ "${1:-}" == "--time" ]]; then
+      printf 'timer: 00:00~24:00/4\n'
+      exit 0
+    fi
+    printf 'snap refresh is not changed by this script\n' >&2
+    exit 1
+    ;;
+  *)
+    printf 'snap mock: unknown command %s\n' "$cmd" >&2
+    exit 1
+    ;;
+esac

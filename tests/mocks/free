@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+{
+  printf 'free'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+printf '              total        used        free      shared  buff/cache   available\n'
+printf 'Mem:    16022700000  8000000000  2000000000           0  4000000000   2171904000\n'
+printf 'Swap:            0           0           0\n'

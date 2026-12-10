@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+state=${VENTUNO_MOCK_STATE:?}
+{
+  printf 'dpkg-query'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+
+pkg=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -W|--show) shift ;;
+    -f|--showformat)
+      shift 2
+      ;;
+    --) shift ;;
+    -*) shift ;;
+    *) pkg=$1; shift ;;
+  esac
+done
+if [[ -n "$pkg" && -f "$state/pkgs/$pkg" ]]; then
+  printf 'install ok installed\n'
+  exit 0
+fi
+exit 1

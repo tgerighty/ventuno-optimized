@@ -1,0 +1,2 @@
+# ventuno-optimized
+EARLYOOM_ARGS="-m 1 -M 1048576 -r 300 --avoid '^(sshd|systemd|NetworkManager|adsprpcd|cdsprpcd)$' --prefer '^(llama-server|tensorfold|python.*)$'"

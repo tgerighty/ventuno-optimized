@@ -1,0 +1,5 @@
+fwupd-refresh.timer
+man-db.timer
+motd-news.timer
+update-notifier-download.timer
+update-notifier-motd.timer

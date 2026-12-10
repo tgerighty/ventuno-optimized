@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+state=${VENTUNO_MOCK_STATE:?}
+{
+  printf 'apt-get'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+
+[[ "${1:-}" == "install" ]] || exit 0
+shift
+pkg=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -y|--yes|--no-install-recommends|--) shift ;;
+    -*) shift ;;
+    *) pkg=$1; shift ;;
+  esac
+done
+mkdir -p "$state/pkgs"
+if [[ -n "$pkg" ]]; then
+  : > "$state/pkgs/$pkg"
+fi
+exit 0

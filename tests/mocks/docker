@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+{
+  printf 'docker'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+case "${1:-}" in
+  ps) exit 0 ;;
+  system)
+    printf 'TYPE TOTAL ACTIVE SIZE RECLAIMABLE\n'
+    printf 'Images 1 0 109MB 109MB\n'
+    ;;
+  images)
+    printf 'REPOSITORY TAG SIZE\n'
+    printf 'ubuntu latest 109MB\n'
+    ;;
+  *) exit 0 ;;
+esac

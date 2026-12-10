@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Never changes a host block device.
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+{
+  printf 'blockdev'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+
+if [[ "${1:-}" == "--setra" ]]; then
+  sectors=${2:-0}
+  dev=$(basename -- "${3:-}")
+  [[ -n "${VENTUNO_ROOT:-}" ]] || {
+    printf 'blockdev mock: refusing host device\n' >&2
+    exit 1
+  }
+  case "$dev" in
+    nvme*) ;;
+    *)
+      printf 'blockdev mock: refusing %s\n' "$dev" >&2
+      exit 1
+      ;;
+  esac
+  kb=$((sectors / 2))
+  f="$VENTUNO_ROOT/sys/block/$dev/queue/read_ahead_kb"
+  mkdir -p -- "$(dirname -- "$f")"
+  printf '%s\n' "$kb" > "$f"
+  exit 0
+fi
+if [[ "${1:-}" == "--getra" ]]; then
+  dev=$(basename -- "${2:-}")
+  f="${VENTUNO_ROOT:-}/sys/block/$dev/queue/read_ahead_kb"
+  if [[ -f "$f" ]]; then
+    kb=$(tr -d '[:space:]' < "$f")
+    printf '%s\n' $((kb * 2))
+  else
+    printf '256\n'
+  fi
+  exit 0
+fi
+exit 0

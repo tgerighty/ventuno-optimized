@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -u
+log=${VENTUNO_MOCK_LOG:?}
+state=${VENTUNO_MOCK_STATE:?}
+{
+  printf 'zramctl'
+  for a in "$@"; do printf ' %s' "$a"; done
+  printf '\n'
+} >> "$log"
+
+if [[ -f "$state/zram-on" ]]; then
+  printf 'NAME ALGORITHM DISKSIZE\n'
+  printf '/dev/zram0 zstd 7.5G\n'
+fi
+exit 0
