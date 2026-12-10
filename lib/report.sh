@@ -50,7 +50,7 @@ print_board() {
 }
 
 print_ram() {
-  local kb psi proc dir tmp rss pss comm pid unit mem out
+  local kb psi proc dir tmp rss pss comm pid unit mem out ppid
   say "== RAM =="
   for key in MemTotal: MemAvailable: SwapTotal: SwapFree:; do
     if kb=$(meminfo_kb "$key"); then
@@ -69,15 +69,21 @@ print_ram() {
     say "PSI memory: unknown (needs root)"
   fi
   proc=$(p /proc)
-  tmp=$(mktemp)
+  tmp=$(track_temp)
   shopt -s nullglob
   for dir in "$proc"/[0-9]*; do
     [[ -r "$dir/status" ]] || continue
-    comm=$(awk -F '\t' '/^Name:/ { print $2; exit }' "$dir/status")
-    rss=$(awk '/^VmRSS:/ { print $2; exit }' "$dir/status")
+    # ponytail: kernel threads (PPID 2 or empty cmdline). smaps_rollup passes -r
+    # and the read then fails with "No such process", which aborts under set -e.
+    ppid=$(awk '/^PPid:/ { print $2; exit }' "$dir/status" 2>/dev/null || true)
+    if [[ "$ppid" == "2" || ! -s "$dir/cmdline" ]]; then
+      continue
+    fi
+    comm=$(awk -F '\t' '/^Name:/ { print $2; exit }' "$dir/status" 2>/dev/null || true)
+    rss=$(awk '/^VmRSS:/ { print $2; exit }' "$dir/status" 2>/dev/null || true)
     pss="n/a"
     if [[ -r "$dir/smaps_rollup" ]]; then
-      pss=$(awk '/^Pss:/ { print $2; exit }' "$dir/smaps_rollup")
+      pss=$(awk '/^Pss:/ { print $2; exit }' "$dir/smaps_rollup" 2>/dev/null || true)
       [[ -n "$pss" ]] || pss="n/a"
     fi
     [[ -n "$rss" ]] || rss=0
@@ -93,7 +99,6 @@ print_ram() {
       say "  pid=$pid comm=$comm rss=$rss pss=$pss"
     done < <(sort -nr "$tmp" | sed -n '1,15p')
   fi
-  rm -f -- "$tmp"
   say "RAM per service:"
   if ! out=$(systemctl list-units --type=service --state=running --no-legend --plain 2>/dev/null); then
     say "  unknown (needs root)"
@@ -160,7 +165,7 @@ print_disk() {
 print_top_cpu() {
   local proc dir tmp comm pid ticks
   proc=$(p /proc)
-  tmp=$(mktemp)
+  tmp=$(track_temp)
   shopt -s nullglob
   for dir in "$proc"/[0-9]*; do
     [[ -r "$dir/stat" ]] || continue
@@ -183,7 +188,6 @@ print_top_cpu() {
       say "  pid=$pid comm=$comm ticks=$ticks"
     done < <(sort -nr "$tmp" | sed -n '1,10p')
   fi
-  rm -f -- "$tmp"
 }
 
 cpu_idle_sample() {
@@ -234,7 +238,7 @@ print_cpu() {
     say "governor: unknown (needs root)"
   fi
   cpu_idle_sample
-  nfile=$(mktemp)
+  nfile=$(track_temp)
   if systemctl list-timers --all --no-legend > "$nfile" 2>/dev/null; then
     say "active timers:"
     if [[ -s "$nfile" ]]; then
@@ -247,7 +251,6 @@ print_cpu() {
   else
     say "active timers: unknown (needs root)"
   fi
-  rm -f -- "$nfile"
 }
 
 build_report() {

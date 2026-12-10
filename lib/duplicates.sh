@@ -36,6 +36,10 @@ print_hash_group() {
 
 dup_report() {
   local data list meta hashed sz count h bn gid sum rc path s mt name
+  local dev ino key score line reclaim reclaim_total=0
+  # ponytail: one row per device+inode. Hardlinks are not extra copies.
+  # Reclaimable bytes keep one inode per hash (logical size, not st_blocks).
+  local -A seen_line=() seen_score=()
   say "== Duplicate report =="
   data=$(p "$DATA_DIR")
   if [[ ! -d "$data" ]]; then
@@ -43,26 +47,35 @@ dup_report() {
     dup_finish
     return 0
   fi
-  list=$(mktemp)
-  meta=$(mktemp)
-  hashed=$(mktemp)
+  list=$(track_temp)
+  meta=$(track_temp)
+  hashed=$(track_temp)
   if ! timeout 120 find "$data" -xdev -type f -size +100M -print > "$list"; then
     say "duplicate scan timed out or failed"
   fi
   if [[ ! -s "$list" ]]; then
     say "no files over 100 MiB"
     dup_finish
-    rm -f -- "$list" "$meta" "$hashed"
     return 0
   fi
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue
-    printf '%s\t%s\t%s\t%s\n' \
-      "$(stat -c '%s' -- "$path")" \
-      "$(stat -c '%Y' -- "$path")" \
-      "$(basename -- "$path")" \
-      "$path" >> "$meta"
+    line=$(stat -c '%d %i %s %Y' -- "$path") || die 1 "cannot stat $path"
+    read -r dev ino sz mt <<< "$line"
+    key="${dev}:${ino}"
+    score=0
+    case "$path" in
+      */models|*/models/*) score=2 ;;
+    esac
+    if [[ -n "${seen_line[$key]+x}" && "$score" -le "${seen_score[$key]}" ]]; then
+      continue
+    fi
+    printf -v seen_line["$key"] '%s\t%s\t%s\t%s' "$sz" "$mt" "$(basename -- "$path")" "$path"
+    seen_score["$key"]=$score
   done < "$list"
+  for key in "${!seen_line[@]}"; do
+    printf '%s\n' "${seen_line[$key]}" >> "$meta"
+  done
 
   while read -r sz count; do
     [[ "${count:-0}" -ge 2 ]] || continue
@@ -83,6 +96,13 @@ dup_report() {
       [[ "${count:-0}" -ge 2 ]] || continue
       gid=$((gid + 1))
       print_hash_group "H${gid}" "$h" "$hashed"
+      # Bytes freed by deleting every extra inode and keeping one copy.
+      reclaim=$(awk -F '\t' -v h="$h" '
+        $1 == h { n++; sum += $2; if ($2 + 0 > max) max = $2 + 0 }
+        END { print (sum - max) + 0 }
+      ' "$hashed")
+      say "group=H${gid} reclaimable_bytes=${reclaim}"
+      reclaim_total=$((reclaim_total + reclaim))
     done < <(awk -F '\t' '{ c[$1]++ } END { for (s in c) print s, c[s] }' "$hashed")
   fi
 
@@ -96,6 +116,6 @@ dup_report() {
     done < "$meta"
   done < <(awk -F '\t' '{ c[$3]++ } END { for (s in c) print s, c[s] }' "$meta")
 
+  say "reclaimable_bytes=${reclaim_total}"
   dup_finish
-  rm -f -- "$list" "$meta" "$hashed"
 }

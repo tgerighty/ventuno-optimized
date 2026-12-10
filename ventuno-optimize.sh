@@ -206,10 +206,9 @@ main() {
     exit 0
   fi
 
-  PLAN_FILE=$(mktemp)
-  TEXT_REPORT=$(mktemp)
-  BEFORE_FILE=$(mktemp)
-  trap 'rm -f "${PLAN_FILE:-}" "${TEXT_REPORT:-}" "${BEFORE_FILE:-}"' EXIT
+  PLAN_FILE=$(track_temp)
+  TEXT_REPORT=$(track_temp)
+  BEFORE_FILE=$(track_temp)
 
   build_plans
   : > "$TEXT_REPORT"
@@ -237,7 +236,7 @@ main() {
   confirm_apply
   apply_all
 
-  after=$(mktemp)
+  after=$(track_temp)
   : > "$TEXT_REPORT"
   build_report
   cp -- "$TEXT_REPORT" "$after"
@@ -245,7 +244,6 @@ main() {
   diff -u "$BEFORE_FILE" "$after" | while IFS= read -r line; do
     say "$line"
   done || true
-  rm -f -- "$after"
   print_reboot_notes
   if [[ "$JSON" -eq 1 ]]; then
     print_json

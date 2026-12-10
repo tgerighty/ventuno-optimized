@@ -30,8 +30,12 @@ mod_services_plan() {
     fi
     st=$(unit_enabled_state "$u")
     ac=$(unit_active_state "$u")
-    if [[ "$st" == "disabled" || "$st" == "masked" ]] && [[ "$ac" != "active" ]]; then
+    if [[ "$st" == "masked" && "$ac" != "active" ]]; then
+      plan_add services disable_unit "$u" already_applied "already masked"
+    elif [[ "$st" == "disabled" && "$ac" != "active" ]]; then
       plan_add services disable_unit "$u" already_applied "already disabled"
+    elif unit_is_static "$u"; then
+      plan_add services disable_unit "$u" will_change "mask static unit"
     else
       plan_add services disable_unit "$u" will_change "disable and stop"
     fi
@@ -39,13 +43,15 @@ mod_services_plan() {
 }
 
 apply_services_one() {
-  local action=$1 target=$2 before
+  local action=$1 target=$2 before verb
   case "$action" in
     disable_unit)
       before=$(unit_combo "$target")
-      disable_guarded "$target" || die 1 "did not disable $target"
+      verb=disabled
+      unit_is_static "$target" && verb=masked
+      disable_guarded "$target" || die 1 "did not $verb $target"
       manifest_add services disable_unit "$target" "$before" "$(unit_combo "$target")" "-"
-      note "disabled $target ($(prop_show "$target" MemoryCurrent) memory, $(prop_show "$target" CPUUsageNSec) cpu ns)"
+      note "$verb $target ($(prop_show "$target" MemoryCurrent) memory, $(prop_show "$target" CPUUsageNSec) cpu ns)"
       ;;
     *)
       note "skip unknown services action $action"

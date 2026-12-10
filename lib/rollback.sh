@@ -13,8 +13,11 @@ restore_unit() {
   ac=${rest%%:*}
   systemctl unmask "$target" </dev/null || true
   case "$en" in
-    enabled|enabled-runtime|static|indirect)
+    enabled|enabled-runtime|indirect)
       systemctl enable "$target" </dev/null || note "could not enable $target"
+      ;;
+    static)
+      # ponytail: unmask above is the rollback. enable cannot stick without [Install].
       ;;
     disabled|not-found)
       systemctl disable "$target" </dev/null || true
@@ -35,7 +38,7 @@ remove_fstab_marker() {
   local f tmp
   f=$(p /etc/fstab)
   [[ -f "$f" ]] || return 0
-  tmp=$(mktemp)
+  tmp=$(track_temp)
   grep -v 'ventuno-optimized-nvme-swap' "$f" > "$tmp" || true
   mv -f -- "$tmp" "$f"
 }

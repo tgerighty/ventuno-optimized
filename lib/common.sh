@@ -34,6 +34,29 @@ set -euo pipefail
 
 declare -gA KEEP_SET=()
 
+# Scratch files. The EXIT trap removes them, including when the script dies mid-run.
+# ponytail: callers use $(track_temp), a subshell, so an array would not survive. A file does.
+_TEMP_LIST=$(mktemp)
+
+track_temp() {
+  local f
+  f=$(mktemp)
+  printf '%s\n' "$f" >> "$_TEMP_LIST"
+  printf '%s\n' "$f"
+}
+
+cleanup_temps() {
+  local f
+  [[ -n "${_TEMP_LIST:-}" && -f "$_TEMP_LIST" ]] || return 0
+  while IFS= read -r f || [[ -n "${f:-}" ]]; do
+    [[ -n "$f" ]] || continue
+    rm -f -- "$f"
+  done < "$_TEMP_LIST"
+  rm -f -- "$_TEMP_LIST"
+}
+
+trap cleanup_temps EXIT
+
 die() {
   local code=$1
   shift
@@ -194,6 +217,15 @@ unit_exists() {
   systemctl cat "$1" >/dev/null 2>&1
 }
 
+unit_file_state() {
+  prop_show "$1" UnitFileState
+}
+
+# is-enabled and UnitFileState both report static when the unit has no [Install] section.
+unit_is_static() {
+  [[ "$(unit_file_state "$1")" == "static" || "$(unit_enabled_state "$1")" == "static" ]]
+}
+
 prop_show() {
   local out
   out=$(systemctl show -p "$2" "$1" 2>/dev/null || true)
@@ -214,16 +246,22 @@ unit_combo() {
   printf '%s:%s:mem=%s:cpu=%s' "$st" "$ac" "$mem" "$cpu"
 }
 
+# Direct Requires/Wants/BindsTo of keep-list units only.
+# ponytail: list-dependencies --reverse walks sysinit.target and treats unrelated units as keep deps.
 keep_depends_on() {
-  local u=$1 d
-  while IFS= read -r d; do
-    d=${d// /}
-    [[ -n "$d" ]] || continue
-    [[ "$d" == "$u" ]] && continue
-    if in_keep "$d"; then
-      return 0
-    fi
-  done < <(systemctl list-dependencies --reverse --plain "$u" 2>/dev/null || true)
+  local u=$1 k line names name
+  local -a dep_names=()
+  for k in "${!KEEP_SET[@]}"; do
+    while IFS= read -r line || [[ -n "${line:-}" ]]; do
+      [[ "$line" == *=* ]] || continue
+      names=${line#*=}
+      [[ -n "$names" ]] || continue
+      read -r -a dep_names <<< "$names"
+      for name in "${dep_names[@]}"; do
+        [[ "$name" == "$u" ]] && return 0
+      done
+    done < <(systemctl show -p Requires,Wants,BindsTo "$k" 2>/dev/null || true)
+  done
   return 1
 }
 
@@ -243,6 +281,11 @@ disable_guarded() {
   if keep_depends_on "$u"; then
     note "refusing to disable $u; a keep-list unit depends on it"
     return 1
+  fi
+  # ponytail: static units have no [Install] section, so disable does not stick. Mask does.
+  if unit_is_static "$u"; then
+    systemctl mask --now "$u" </dev/null
+    return 0
   fi
   systemctl disable --now "$u" </dev/null
 }
@@ -294,7 +337,7 @@ install_template() {
     return 1
   fi
   bak=$(backup_existing "$logical")
-  tmp=$(mktemp)
+  tmp=$(track_temp)
   cp -- "$src" "$tmp"
   chmod 644 -- "$tmp"
   mv -f -- "$tmp" "$phys" || die 1 "failed to install $logical"
