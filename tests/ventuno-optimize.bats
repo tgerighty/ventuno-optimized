@@ -245,16 +245,19 @@ proc_pid() {
 }
 
 @test "18 multipathd skip checks only direct keep-list deps" {
+  init_unit multipathd.socket enabled active
   mkdir -p "$MOCK_STATE/revdeps" "$MOCK_STATE/props/NetworkManager.service"
   printf '%s\n' "NetworkManager.service" > "$MOCK_STATE/revdeps/multipathd.service"
   run_vo --check --services
   [ "$status" -eq 0 ]
   [[ "$output" == *"will change: services disable_unit multipathd.service - "* ]]
+  [[ "$output" == *"will change: services disable_unit multipathd.socket - "* ]]
   [[ "$output" != *"skipped (a keep-list unit depends on it): services disable_unit multipathd.service"* ]]
   printf '%s\n' "multipathd.service" > "$MOCK_STATE/props/NetworkManager.service/BindsTo"
   run_vo --check --services
   [ "$status" -eq 0 ]
   [[ "$output" == *"skipped (a keep-list unit depends on it): services disable_unit multipathd.service"* ]]
+  [[ "$output" != *"disable_unit multipathd.socket"* ]]
 }
 
 @test "19 static fwupd is masked, check reports it done, rollback unmasks" {
@@ -326,4 +329,141 @@ proc_pid() {
   [ -f "$ROOT/data/other/b.gguf" ]
   [ -f "$ROOT/data/models/c.gguf" ]
   [ -f "$ROOT/data/other/c-link.gguf" ]
+}
+
+@test "21 top RSS reads a procfs cmdline whose stat size is 0" {
+  proc_pid 400 $'Name:\tsize0app\nPPid:\t1\nVmRSS:\t4321 kB\n' "x"
+  rm -f -- "$ROOT/proc/400/cmdline"
+  ln -s /proc/self/cmdline "$ROOT/proc/400/cmdline"
+  [ ! -s "$ROOT/proc/400/cmdline" ]
+  [ -n "$(tr -d '\0' < "$ROOT/proc/400/cmdline")" ]
+  proc_pid 401 $'Name:\tkempty\nPPid:\t1\nVmRSS:\t77777 kB\n' ""
+  [ ! -s "$ROOT/proc/401/cmdline" ]
+  [ -z "$(tr -d '\0' < "$ROOT/proc/401/cmdline")" ]
+  proc_pid 402 $'Name:\tppidtwok\nPPid:\t2\nVmRSS:\t88888 kB\n' "x"
+  rm -f -- "$ROOT/proc/402/cmdline"
+  ln -s /proc/self/cmdline "$ROOT/proc/402/cmdline"
+  local err status output
+  err=$(mktemp)
+  status=0
+  output=$("$REPO_ROOT/ventuno-optimize.sh" --check \
+    --backup-dir /var/backups/ventuno-optimized \
+    --data-dir /data 2>"$err") || status=$?
+  [ "$status" -eq 0 ]
+  [ ! -s "$err" ]
+  rm -f -- "$err"
+  [[ "$output" == *"pid=400 comm=size0app rss=4321 pss=n/a"* ]]
+  [[ "$output" != *"kempty"* ]]
+  [[ "$output" != *"ppidtwok"* ]]
+  [[ "$output" != *"77777"* ]]
+  [[ "$output" != *"88888"* ]]
+}
+
+@test "22 multipathd.socket is stopped with the service and restored" {
+  run_vo --check --services
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"will change: services disable_unit multipathd.service - "* ]]
+  [[ "$output" != *"multipathd.socket"* ]]
+
+  as_root
+  init_unit multipathd.socket enabled active
+  run_vo --check --services
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"will change: services disable_unit multipathd.socket - disable and stop"* ]]
+  awk '
+    /will change: services disable_unit multipathd.socket/ { s = NR }
+    /will change: services disable_unit multipathd.service/ { v = NR }
+    END { exit !(s && v && s < v) }
+  ' <<<"$output"
+  local base rows
+  base=$(grep -cve '^[[:space:]]*$' -e '^[[:space:]]*#' "$REPO_ROOT/config/candidate-units.txt")
+  rows=$(grep -o 'will change: services disable_unit ' <<<"$output" | wc -l)
+  # The socket is its own plan row, not folded into multipathd.service.
+  [ "$rows" -eq $((base + 1)) ]
+
+  run_vo --apply --yes --services
+  [ "$status" -eq 0 ]
+  grep -F "systemctl disable --now multipathd.socket" "$MOCK_LOG"
+  grep -F "systemctl disable --now multipathd.service" "$MOCK_LOG"
+  awk '
+    /systemctl disable --now multipathd.socket/ { s = NR }
+    /systemctl disable --now multipathd.service/ { v = NR }
+    END { exit !(s && v && s < v) }
+  ' "$MOCK_LOG"
+  [ "$(awk 'NR==1 { print; exit }' "$MOCK_STATE/units/multipathd.socket")" = "disabled" ]
+  [ "$(awk 'NR==2 { print; exit }' "$MOCK_STATE/units/multipathd.socket")" = "inactive" ]
+  local snap
+  snap=$(find "$ROOT/var/backups/ventuno-optimized" -mindepth 1 -maxdepth 1 -type d)
+  grep -F $'services\tdisable_unit\tmultipathd.socket\tenabled:active:' "$snap/manifest.tsv"
+
+  run_vo --rollback
+  [ "$status" -eq 0 ]
+  grep -F "systemctl enable multipathd.socket" "$MOCK_LOG"
+  grep -F "systemctl start multipathd.socket" "$MOCK_LOG"
+  [ "$(awk 'NR==1 { print; exit }' "$MOCK_STATE/units/multipathd.socket")" = "enabled" ]
+  [ "$(awk 'NR==2 { print; exit }' "$MOCK_STATE/units/multipathd.socket")" = "active" ]
+
+  local cfg
+  cfg=$(mktemp -d)
+  cp -a "$REPO_ROOT/config/." "$cfg/"
+  printf '%s\n' "multipathd.socket" >> "$cfg/keep-units.txt"
+  export VENTUNO_CONFIG_DIR=$cfg
+  : > "$MOCK_LOG"
+  run_vo --check --services
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"skipped (on the keep list): services disable_unit multipathd.socket"* ]]
+  run_vo --apply --yes --services
+  [ "$status" -eq 0 ]
+  if grep -F "systemctl disable --now multipathd.socket" "$MOCK_LOG"; then
+    printf 'disabled keep-list socket\n' >&2
+    rm -rf -- "$cfg"
+    return 1
+  fi
+  [ "$(awk 'NR==1 { print; exit }' "$MOCK_STATE/units/multipathd.socket")" = "enabled" ]
+  [ "$(awk 'NR==2 { print; exit }' "$MOCK_STATE/units/multipathd.socket")" = "active" ]
+  rm -rf -- "$cfg"
+}
+
+@test "23 service plan rows match listed units and unset memory is n/a" {
+  mkdir -p "$MOCK_STATE/props/apport.service" "$MOCK_STATE/props/kerneloops.service" "$MOCK_STATE/props/rtkit-daemon.service"
+  printf '18446744073709551615\n' > "$MOCK_STATE/props/apport.service/MemoryCurrent"
+  printf ' \n' > "$MOCK_STATE/props/kerneloops.service/MemoryCurrent"
+  : > "$MOCK_STATE/props/rtkit-daemon.service/MemoryCurrent"
+  run_vo --check --services
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"apport.service n/a"* ]]
+  [[ "$output" == *"kerneloops.service n/a"* ]]
+  [[ "$output" == *"rtkit-daemon.service n/a"* ]]
+  [[ "$output" == *"udisks2.service n/a"* ]]
+  [[ "$output" != *"18446744073709551615"* ]]
+  local base rows u
+  base=$(grep -cve '^[[:space:]]*$' -e '^[[:space:]]*#' "$REPO_ROOT/config/candidate-units.txt")
+  rows=$(grep -o 'will change: services disable_unit ' <<<"$output" | wc -l)
+  [ "$rows" -eq "$base" ]
+  while IFS= read -r u; do
+    [[ -n "$u" ]] || continue
+    [[ "$output" == *"will change: services disable_unit $u - "* ]]
+  done < "$REPO_ROOT/config/candidate-units.txt"
+
+  run_vo --check --services --json
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"18446744073709551615"* ]]
+  [[ "$output" == *"apport.service n/a"* ]]
+  rows=$(grep -o 'will change: services disable_unit ' <<<"$output" | wc -l)
+  [ "$rows" -eq "$base" ]
+  rows=$(grep -o '{"module":"services","action":"disable_unit","target":"[^"]*","state":"will_change"' <<<"$output" | wc -l)
+  [ "$rows" -eq "$base" ]
+
+  as_root
+  run_vo --apply --yes --services
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"disabled apport.service (n/a memory, n/a cpu ns)"* ]]
+  [[ "$output" != *"18446744073709551615"* ]]
+  local snap
+  snap=$(find "$ROOT/var/backups/ventuno-optimized" -mindepth 1 -maxdepth 1 -type d)
+  grep -F $'apport.service\tenabled\tactive\tn/a\t' "$snap/units-state.tsv"
+  grep -F 'mem=n/a' "$snap/manifest.tsv"
+  if grep -F '18446744073709551615' "$snap/manifest.tsv" "$snap/units-state.tsv"; then
+    return 1
+  fi
 }
