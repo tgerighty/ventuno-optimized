@@ -198,3 +198,132 @@ load 'helper'
   [ "$status" -ne 0 ]
   rm -rf -- "$d"
 }
+
+proc_pid() {
+  local pid=$1
+  mkdir -p "$ROOT/proc/$pid"
+  printf '%s\n' "$2" > "$ROOT/proc/$pid/status"
+  printf '%s' "$3" > "$ROOT/proc/$pid/cmdline"
+}
+
+@test "16 top RSS skips kernel threads and tolerates a bad smaps read" {
+  proc_pid 100 $'Name:\tapp\nPPid:\t1\nVmRSS:\t1234 kB\n' "app"
+  printf 'Pss:\t1100 kB\n' > "$ROOT/proc/100/smaps_rollup"
+  proc_pid 200 $'Name:\tkworker\nPPid:\t2\nVmRSS:\t99999 kB\n' ""
+  printf 'Pss:\t88888 kB\n' > "$ROOT/proc/200/smaps_rollup"
+  proc_pid 201 $'Name:\tksoftirqd\nPPid:\t2\nVmRSS:\t66666 kB\n' "ksoftirqd"
+  printf 'Pss:\t66666 kB\n' > "$ROOT/proc/201/smaps_rollup"
+  proc_pid 2 $'Name:\tkthreadd\nPPid:\t0\nVmRSS:\t55555 kB\n' ""
+  printf 'Pss:\t55555 kB\n' > "$ROOT/proc/2/smaps_rollup"
+  proc_pid 300 $'Name:\treader\nPPid:\t1\nVmRSS:\t50 kB\n' "reader"
+  rm -f -- "$ROOT/proc/300/smaps_rollup"
+  mkdir -p "$ROOT/proc/300/smaps_rollup"
+  run_vo --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"pid=100 comm=app rss=1234 pss=1100"* ]]
+  [[ "$output" == *"pid=300 comm=reader rss=50 pss=n/a"* ]]
+  [[ "$output" != *"kworker"* ]]
+  [[ "$output" != *"ksoftirqd"* ]]
+  [[ "$output" != *"kthreadd"* ]]
+  [[ "$output" != *"99999"* ]]
+  [[ "$output" != *"88888"* ]]
+  [[ "$output" != *"66666"* ]]
+  [[ "$output" != *"55555"* ]]
+  [[ "$output" != *"awk:"* ]]
+}
+
+@test "17 temp files are removed when the script exits early" {
+  local tmp
+  tmp=$(mktemp -d)
+  export TMPDIR=$tmp
+  as_root
+  run_vo --apply --memory
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"refusing to apply"* ]]
+  [ -z "$(find "$tmp" -type f -print)" ]
+  rm -rf -- "$tmp"
+}
+
+@test "18 multipathd skip checks only direct keep-list deps" {
+  mkdir -p "$MOCK_STATE/revdeps" "$MOCK_STATE/props/NetworkManager.service"
+  printf '%s\n' "NetworkManager.service" > "$MOCK_STATE/revdeps/multipathd.service"
+  run_vo --check --services
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"will change: services disable_unit multipathd.service - "* ]]
+  [[ "$output" != *"skipped (a keep-list unit depends on it): services disable_unit multipathd.service"* ]]
+  printf '%s\n' "multipathd.service" > "$MOCK_STATE/props/NetworkManager.service/BindsTo"
+  run_vo --check --services
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"skipped (a keep-list unit depends on it): services disable_unit multipathd.service"* ]]
+}
+
+@test "19 static fwupd is masked, check reports it done, rollback unmasks" {
+  as_root
+  init_unit fwupd.service static active
+  mkdir -p "$MOCK_STATE/props/fwupd.service"
+  printf 'static\n' > "$MOCK_STATE/props/fwupd.service/UnitFileState"
+  run_vo --check --services
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"will change: services disable_unit fwupd.service - mask static unit"* ]]
+  run_vo --apply --yes --services
+  [ "$status" -eq 0 ]
+  grep -F "systemctl mask --now fwupd.service" "$MOCK_LOG"
+  if grep -F "systemctl disable --now fwupd.service" "$MOCK_LOG"; then
+    printf 'disable was used on a static unit\n' >&2
+    return 1
+  fi
+  [ "$(awk 'NR==1 { print; exit }' "$MOCK_STATE/units/fwupd.service")" = "masked" ]
+  [ "$(awk 'NR==2 { print; exit }' "$MOCK_STATE/units/fwupd.service")" = "inactive" ]
+  run_vo --check --services
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already applied: services disable_unit fwupd.service - already masked"* ]]
+  [[ "$output" != *"will change: services disable_unit fwupd.service"* ]]
+  : > "$MOCK_LOG"
+  run_vo --apply --yes --services
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already applied"* ]]
+  if grep -E 'systemctl (mask|disable) .*fwupd\.service' "$MOCK_LOG"; then
+    printf 'second apply changed fwupd\n' >&2
+    return 1
+  fi
+  run_vo --rollback
+  [ "$status" -eq 0 ]
+  grep -F "systemctl unmask fwupd.service" "$MOCK_LOG"
+  if grep -F "systemctl enable fwupd.service" "$MOCK_LOG"; then
+    printf 'enable was used on static fwupd\n' >&2
+    return 1
+  fi
+  [ "$(awk 'NR==1 { print; exit }' "$MOCK_STATE/units/fwupd.service")" = "static" ]
+  [ "$(awk 'NR==2 { print; exit }' "$MOCK_STATE/units/fwupd.service")" = "active" ]
+}
+
+@test "20 duplicate report counts each inode once" {
+  local sz cz n
+  mkdir -p "$ROOT/data/models" "$ROOT/data/other"
+  truncate -s 101M "$ROOT/data/models/a.gguf"
+  ln "$ROOT/data/models/a.gguf" "$ROOT/data/other/a-link.gguf"
+  truncate -s 101M "$ROOT/data/other/b.gguf"
+  truncate -s 102M "$ROOT/data/models/c.gguf"
+  ln "$ROOT/data/models/c.gguf" "$ROOT/data/other/c-link.gguf"
+  [ "$(stat -c '%i' "$ROOT/data/models/a.gguf")" = "$(stat -c '%i' "$ROOT/data/other/a-link.gguf")" ]
+  [ "$(stat -c '%i' "$ROOT/data/models/a.gguf")" != "$(stat -c '%i' "$ROOT/data/other/b.gguf")" ]
+  sz=$(stat -c '%s' "$ROOT/data/models/a.gguf")
+  cz=$(stat -c '%s' "$ROOT/data/models/c.gguf")
+  run_vo --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"path=$ROOT/data/models/a.gguf"* ]]
+  [[ "$output" == *"path=$ROOT/data/other/b.gguf"* ]]
+  [[ "$output" == *"suggestion=keep"* ]]
+  [[ "$output" != *"a-link.gguf"* ]]
+  [[ "$output" != *"c-link.gguf"* ]]
+  [[ "$output" != *"reclaimable_bytes=${cz}"* ]]
+  [[ "$output" == *"reclaimable_bytes=${sz}"* ]]
+  [[ "$output" != *"reclaimable_bytes=$((sz * 2))"* ]]
+  n=$(grep -c 'suggestion=' <<<"$output")
+  [ "$n" -eq 2 ]
+  [ -f "$ROOT/data/models/a.gguf" ]
+  [ -f "$ROOT/data/other/a-link.gguf" ]
+  [ -f "$ROOT/data/other/b.gguf" ]
+  [ -f "$ROOT/data/models/c.gguf" ]
+  [ -f "$ROOT/data/other/c-link.gguf" ]
+}

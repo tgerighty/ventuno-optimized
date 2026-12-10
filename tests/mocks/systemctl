@@ -43,8 +43,9 @@ unit_path() {
 }
 
 write_unit() {
-  mkdir -p "$state/units"
+  mkdir -p "$state/units" "$state/props/$1"
   printf '%s\n%s\n' "$2" "$3" > "$(unit_path "$1")"
+  printf '%s\n' "$2" > "$state/props/$1/UnitFileState"
 }
 
 mark_zram() {
@@ -89,18 +90,37 @@ case "$cmd" in
     exit 1
     ;;
   show)
-    val="[not set]"
-    if [[ -n "$prop" && -f "$state/props/$unit/$prop" ]]; then
-      val=$(cat "$state/props/$unit/$prop")
+    if [[ -z "$prop" ]]; then
+      exit 0
     fi
-    if [[ -n "$prop" ]]; then
-      printf '%s=%s\n' "$prop" "$val"
-    fi
+    IFS=',' read -r -a prop_names <<< "$prop"
+    for p in "${prop_names[@]}"; do
+      if [[ -f "$state/props/$unit/$p" ]]; then
+        val=$(cat "$state/props/$unit/$p")
+      elif [[ "$p" == "Requires" || "$p" == "Wants" || "$p" == "BindsTo" ]]; then
+        val=""
+      else
+        val="[not set]"
+      fi
+      printf '%s=%s\n' "$p" "$val"
+    done
     ;;
   disable)
     ac="inactive"
-    if [[ "$now" -eq 0 && -f "$(unit_path "$unit")" ]]; then
-      ac=$(awk 'NR==2 { print; exit }' "$(unit_path "$unit")")
+    if [[ -f "$(unit_path "$unit")" ]]; then
+      en=$(awk 'NR==1 { print; exit }' "$(unit_path "$unit")")
+      # A static unit has no [Install] section. disable does not change it.
+      if [[ "$en" == "static" ]]; then
+        if [[ "$now" -eq 0 ]]; then
+          ac=$(awk 'NR==2 { print; exit }' "$(unit_path "$unit")")
+        fi
+        write_unit "$unit" static "$ac"
+        mark_zram "$unit" "$ac"
+        exit 0
+      fi
+      if [[ "$now" -eq 0 ]]; then
+        ac=$(awk 'NR==2 { print; exit }' "$(unit_path "$unit")")
+      fi
     fi
     write_unit "$unit" disabled "$ac"
     mark_zram "$unit" "$ac"
@@ -132,18 +152,30 @@ case "$cmd" in
     mark_zram "$unit" inactive
     ;;
   mask)
+    if [[ -f "$(unit_path "$unit")" ]]; then
+      en=$(awk 'NR==1 { print; exit }' "$(unit_path "$unit")")
+      if [[ "$en" != "masked" ]]; then
+        mkdir -p "$state/premask"
+        printf '%s\n' "$en" > "$state/premask/$unit"
+      fi
+    fi
     write_unit "$unit" masked inactive
     mark_zram "$unit" inactive
     ;;
   unmask)
-    if [[ -f "$(unit_path "$unit")" ]]; then
-      en=$(awk 'NR==1 { print; exit }' "$(unit_path "$unit")")
-      ac=$(awk 'NR==2 { print; exit }' "$(unit_path "$unit")")
-      if [[ "$en" == "masked" ]]; then
+    if [[ ! -f "$(unit_path "$unit")" ]]; then
+      exit 0
+    fi
+    en=$(awk 'NR==1 { print; exit }' "$(unit_path "$unit")")
+    ac=$(awk 'NR==2 { print; exit }' "$(unit_path "$unit")")
+    if [[ "$en" == "masked" ]]; then
+      if [[ -f "$state/premask/$unit" ]]; then
+        en=$(cat "$state/premask/$unit")
+      else
         en="disabled"
       fi
-      write_unit "$unit" "$en" "$ac"
     fi
+    write_unit "$unit" "$en" "$ac"
     ;;
   restart|try-restart|reload|daemon-reload)
     exit 0
