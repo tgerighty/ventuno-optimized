@@ -287,10 +287,12 @@ disable_guarded() {
   fi
   # ponytail: static units have no [Install] section, so disable does not stick. Mask does.
   if unit_is_static "$u"; then
-    systemctl mask --now "$u" </dev/null
-    return 0
+    systemctl mask --now "$u" </dev/null || return $?
+  else
+    systemctl disable --now "$u" </dev/null || return $?
   fi
-  systemctl disable --now "$u" </dev/null
+  # Failure here must not fail apply. The unit is already stopped.
+  systemctl reset-failed "$u" </dev/null || note "could not reset-failed $u"
 }
 
 pkg_installed() {

@@ -62,7 +62,7 @@ Exit codes: `0` ok, `1` error (including a keep-list overlap), `2` bad usage or 
 | Docker (`--with-docker-removal` only, and only if `docker ps` is empty) | Services that need Docker stop. Images stay. | Re-enable docker, docker.socket, and containerd. |
 | Disable candidate units and timers | Lose cloud connector, ADB, firmware updates, crash reports, and the listed timers. apt-daily stays. | Re-enable and start units that were active. |
 | CPU governor | Not changed. `tf-cpu-governor-performance` owns it. The script only reports it. | n/a |
-| NVMe read-ahead 8192 (udev rule plus a live `blockdev --setra`) | Page cache can grow faster. eMMC `mmcblk*` is never changed. | Restore the previous read-ahead and remove the udev rule. |
+| NVMe read-ahead 8192 (udev rule on whole NVMe disks only, plus a live `blockdev --setra`) | Page cache can grow faster. eMMC `mmcblk*` and NVMe partitions are never changed. | Restore the previous read-ahead and remove the udev rule. |
 | Duplicate model report | None. Report only. | n/a |
 
 Vendor settings that the script does not change: `vm.compaction_proactiveness`, transparent hugepages, CMA, and `vm.max_map_count`.

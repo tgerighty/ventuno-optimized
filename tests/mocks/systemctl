@@ -178,6 +178,25 @@ case "$cmd" in
     write_unit "$unit" "$en" "$ac"
     ;;
   restart|try-restart|reload|daemon-reload)
+    # Snapshot earlyoom's config at the restart call so tests can see it ran after the write.
+    if [[ "$cmd" == "restart" || "$cmd" == "try-restart" ]] && [[ "$unit" == "earlyoom.service" ]]; then
+      seqf=$state/earlyoom-restart-seq
+      n=0
+      if [[ -f "$seqf" ]]; then
+        n=$(cat "$seqf")
+      fi
+      n=$((n + 1))
+      printf '%s\n' "$n" > "$seqf"
+      cfg=${VENTUNO_ROOT:-}/etc/default/earlyoom
+      if [[ -n "${VENTUNO_ROOT:-}" && -f "$cfg" ]]; then
+        cp -- "$cfg" "$state/earlyoom-restart-$n"
+      else
+        printf 'ABSENT\n' > "$state/earlyoom-restart-$n"
+      fi
+    fi
+    exit 0
+    ;;
+  reset-failed)
     exit 0
     ;;
   list-units)

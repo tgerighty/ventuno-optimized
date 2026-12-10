@@ -237,6 +237,8 @@ apply_memory_one() {
       if bak=$(install_template "$target" "$CONFIG_DIR/earlyoom.default"); then
         manifest_add memory write_file "$target" "previous" "installed" "$bak"
         note "wrote $target"
+        # try-restart: reload if running. Do not start a stopped unit, and do not fail if it is missing.
+        systemctl try-restart earlyoom.service </dev/null || note "could not restart earlyoom"
       fi
       ;;
     earlyoom_on)
