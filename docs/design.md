@@ -45,7 +45,7 @@ Duplicate model files on `/data`:
 ## 3. Lessons from a DGX Spark reference setup
 
 1. **Do not disable swap.** A DGX Spark reference setup keeps a 16 GiB swap file. The Ventuno has no swap. Add swap.
-2. **earlyoom settings:** `-m 1 -M 1048576 -r 300`. earlyoom uses the lower of `-m` and `-M`. On 15 GiB, 1% is about 153 MiB, so the 1 GiB `-M` value is the real limit.
+2. **earlyoom settings:** `-m 5,2 -s 10,5 -r 300`. SIGTERM when available memory is at or below 5% of total and free swap is at or below 10%. SIGKILL when available memory is at or below 2% and free swap is at or below 5%. earlyoom acts only when both memory and swap are at or below their limits. `-m 1 -M 1048576` is not a 1 GiB limit: earlyoom uses the lower of the two, about 153 MiB on 15 GiB.
    - Adapt the lists.
    - `--prefer`: `llama-server`, `tensorfold`, `python`.
    - `--avoid`: `sshd`, `systemd`, `NetworkManager`, `adsprpcd`, `cdsprpcd`.
@@ -101,7 +101,7 @@ Estimates are marked "est.". The `--check` mode measures the real values per boa
 | R2 | Disable desktop snap services and the desktop session, if a desktop runs. | est. 200–800 MiB if a desktop runs. Measure. | gdm3 masked on a DGX Spark reference setup | No local desktop. | Enable again. |
 | R3 | Disable unneeded services: arduino-cloud-connector, adbd, ModemManager, multipathd, udisks2, fwupd, upower, rtkit-daemon, kerneloops, apport. | est. 50–300 MiB in total. Measure. | Vendor dashboard units disabled on a DGX Spark reference setup | Lose the cloud link, ADB, firmware updates, crash reports. | Enable again. |
 | R4 | Disable rsyslog. | est. 5–15 MiB | None | See D3. | Enable again. |
-| R5 | earlyoom `-m 1 -M 1048576 -r 300` with the adapted lists. | Frees 0 directly. It kills a preferred process before the kernel stalls. PSI full avg60 is 14.6% now. | Same earlyoom settings on a DGX Spark reference setup. | It can kill llama-server if it is in `--prefer`. That is the intent: keep ssh and the DSP daemons alive. | Remove the package or config. |
+| R5 | earlyoom `-m 5,2 -s 10,5 -r 300` with the adapted lists. SIGTERM at or below 5% memory and 10% swap; SIGKILL at or below 2% memory and 5% swap. It acts only when both are that low, so models keep the RAM until then. | Frees 0 directly. It kills a preferred process before the kernel stalls. PSI full avg60 is 14.6% now. | A DGX Spark reference setup used `-m 1 -M 1048576`. earlyoom takes the lower value, about 1% (about 153 MiB on 15 GiB), not 1 GiB. | It can kill llama-server if it is in `--prefer`. That is the intent: keep ssh and the DSP daemons alive. | Remove the package or config. |
 | R6 | `vm.watermark_boost_factor=0`. | Small. Reduces fragmentation boost reclaim. | Same on a DGX Spark reference setup. Reason not recorded. | Low. | Remove the sysctl file. |
 
 ### 5.3 CPU

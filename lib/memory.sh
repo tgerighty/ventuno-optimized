@@ -19,9 +19,17 @@ validate_earlyoom() {
   done
   tmpl=$CONFIG_DIR/earlyoom.default
   [[ -f "$tmpl" ]] || die 1 "missing earlyoom template"
-  grep -q -- '-m 1' "$tmpl" || die 1 "earlyoom template missing -m 1"
-  grep -q -- '-M 1048576' "$tmpl" || die 1 "earlyoom template missing -M 1048576"
+  grep -q -- '-m 5,2' "$tmpl" || die 1 "earlyoom template missing -m 5,2"
+  grep -q -- '-s 10,5' "$tmpl" || die 1 "earlyoom template missing -s 10,5"
   grep -q -- '-r 300' "$tmpl" || die 1 "earlyoom template missing -r 300"
+  # systemd splits $EARLYOOM_ARGS and does not strip quotes (earlyoom #380).
+  if grep -q "'" "$tmpl"; then
+    die 1 "earlyoom template quotes a regex"
+  fi
+  # earlyoom uses the lower of -m and -M, so -M must not cap the percent.
+  if grep -q -- '-M' "$tmpl"; then
+    die 1 "earlyoom template sets -M"
+  fi
   grep -Fq -- "$EARLYOOM_AVOID" "$tmpl" || die 1 "earlyoom template avoid list mismatch"
   grep -Fq -- "$EARLYOOM_PREFER" "$tmpl" || die 1 "earlyoom template prefer list mismatch"
 }

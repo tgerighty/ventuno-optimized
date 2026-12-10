@@ -50,7 +50,7 @@ print_board() {
 }
 
 print_ram() {
-  local kb psi proc dir tmp rss pss comm pid unit mem out ppid
+  local kb psi proc dir tmp rss pss comm pid unit mem out ppid cmd
   say "== RAM =="
   for key in MemTotal: MemAvailable: SwapTotal: SwapFree:; do
     if kb=$(meminfo_kb "$key"); then
@@ -73,12 +73,15 @@ print_ram() {
   shopt -s nullglob
   for dir in "$proc"/[0-9]*; do
     [[ -r "$dir/status" ]] || continue
-    # ponytail: kernel threads (PPID 2 or empty cmdline). smaps_rollup passes -r
-    # and the read then fails with "No such process", which aborts under set -e.
+    # ponytail: kernel threads (PPID 2 or empty cmdline). procfs st_size is 0
+    # even when cmdline has bytes, so -s skips every process. Read the bytes.
+    # A failed read must not abort under set -e.
     ppid=$(awk '/^PPid:/ { print $2; exit }' "$dir/status" 2>/dev/null || true)
-    if [[ "$ppid" == "2" || ! -s "$dir/cmdline" ]]; then
+    if [[ "$ppid" == "2" ]]; then
       continue
     fi
+    cmd=$(tr -d '\0' < "$dir/cmdline" 2>/dev/null || true)
+    [[ -n "$cmd" ]] || continue
     comm=$(awk -F '\t' '/^Name:/ { print $2; exit }' "$dir/status" 2>/dev/null || true)
     rss=$(awk '/^VmRSS:/ { print $2; exit }' "$dir/status" 2>/dev/null || true)
     pss="n/a"

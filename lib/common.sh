@@ -230,7 +230,10 @@ prop_show() {
   local out
   out=$(systemctl show -p "$2" "$1" 2>/dev/null || true)
   out=${out#*=}
-  if [[ -z "$out" || "$out" == "[not set]" ]]; then
+  out=${out#"${out%%[![:space:]]*}"}
+  out=${out%"${out##*[![:space:]]}"}
+  # ponytail: MemoryCurrent is UINT64_MAX when the cgroup value is unset.
+  if [[ -z "$out" || "$out" == "[not set]" || ( "$2" == "MemoryCurrent" && "$out" == "18446744073709551615" ) ]]; then
     printf 'n/a'
   else
     printf '%s' "$out"
