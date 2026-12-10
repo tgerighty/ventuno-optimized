@@ -53,7 +53,7 @@ Exit codes: `0` ok, `1` error (including a keep-list overlap), `2` bad usage or 
 | Change | Risk | Rollback |
 |---|---|---|
 | zram (zstd, half of RAM, priority 100), swappiness 150, page-cluster 0, watermark_boost_factor 0 | Small CPU cost to compress. Does not write swap to the eMMC. | Restore the sysctl file and remove the zram config. `swapoff` the zram device. |
-| earlyoom `-m 1 -M 1048576 -r 300` with avoid and prefer lists | Can stop a preferred inference process so ssh and the DSP daemons stay up. | Restore `/etc/default/earlyoom` and the unit state. The package is left installed. |
+| earlyoom `-m 5,2 -s 10,5 -r 300` with avoid and prefer lists. SIGTERM at or below 5% memory and 10% swap; SIGKILL at or below 2% and 5%. Acts only when both are that low. | Can stop a preferred inference process so ssh and the DSP daemons stay up. | Restore `/etc/default/earlyoom` and the unit state. The package is left installed. |
 | NVMe swap file (`--with-nvme-swap` only) | Uses 4 GiB on the data disk. Refused on eMMC and when free space is low. | `swapoff`, remove the file, drop the fstab line. |
 | Journal cap 200M and vacuum | Old journal lines are gone. | Restore the journald drop-in. Vacuumed logs do not come back. |
 | Disable rsyslog when `/etc/rsyslog.d` has only the stock snippets | Programs that read syslog see no new lines. Not purged. | Enable and start rsyslog. |

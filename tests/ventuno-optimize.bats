@@ -43,9 +43,13 @@ load 'helper'
   grep -q 'vm.swappiness = 150' "$ROOT/etc/sysctl.d/90-ventuno-optimized.conf"
   grep -q 'vm.page-cluster = 0' "$ROOT/etc/sysctl.d/90-ventuno-optimized.conf"
   grep -q 'vm.watermark_boost_factor = 0' "$ROOT/etc/sysctl.d/90-ventuno-optimized.conf"
-  grep -q -- '-m 1' "$ROOT/etc/default/earlyoom"
-  grep -q -- '-M 1048576' "$ROOT/etc/default/earlyoom"
+  grep -q -- '-m 5,2' "$ROOT/etc/default/earlyoom"
+  grep -q -- '-s 10,5' "$ROOT/etc/default/earlyoom"
   grep -q -- '-r 300' "$ROOT/etc/default/earlyoom"
+  grep -Fq -- '^(sshd|systemd|NetworkManager|adsprpcd|cdsprpcd)$' "$ROOT/etc/default/earlyoom"
+  grep -Fq -- '^(llama-server|tensorfold|python.*)$' "$ROOT/etc/default/earlyoom"
+  ! grep -q "'" "$ROOT/etc/default/earlyoom"
+  ! grep -q -- '-M' "$ROOT/etc/default/earlyoom"
   local snap
   snap=$(find "$ROOT/var/backups/ventuno-optimized" -mindepth 1 -maxdepth 1 -type d)
   [ -f "$snap/manifest.tsv" ]
